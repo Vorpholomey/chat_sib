@@ -126,6 +126,10 @@ object ElementColors {
         val border: Color = AppColors.Amber400_85
     }
 
+    object MessagePinnedJumpActive {
+        val border: Color = AppColors.Sky400
+    }
+
     object MessageSearchHighlight {
         val background: Color = AppColors.Amber500_35
     }

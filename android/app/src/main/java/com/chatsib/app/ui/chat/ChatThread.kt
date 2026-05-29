@@ -122,6 +122,7 @@ fun ChatThread(
     menuFlagsFor: (ChatLine) -> MainChatViewModel.MessageMenuFlags = { MainChatViewModel.MessageMenuFlags() },
     searchActiveMessageId: Long? = null,
     searchHighlightQuery: String? = null,
+    pinnedJumpHighlightMessageId: Long? = null,
     isRecordingVoice: Boolean = false,
     composerHint: String? = null,
     onStartVoiceRecording: () -> Unit = {},
@@ -377,6 +378,7 @@ fun ChatThread(
                                     line = item.line,
                                     currentUserId = currentUserId,
                                     isSearchActive = searchActiveMessageId == item.line.id,
+                                    isPinnedJumpHighlight = pinnedJumpHighlightMessageId == item.line.id,
                                     searchHighlight = searchHighlightQuery,
                                     apiBaseUrl = apiBaseUrl,
                                     showMoreActions = flags.hasAnyAction(),
@@ -629,6 +631,7 @@ fun MessageBubble(
     line: ChatLine,
     currentUserId: Int? = null,
     isSearchActive: Boolean = false,
+    isPinnedJumpHighlight: Boolean = false,
     searchHighlight: String? = null,
     apiBaseUrl: String = com.chatsib.app.core.ApiConfig.apiBaseUrl,
     showMoreActions: Boolean = false,
@@ -665,14 +668,20 @@ fun MessageBubble(
                             )
                         }
                         .then(
-                            if (isSearchActive) {
-                                Modifier.border(
+                            when {
+                                isSearchActive -> Modifier.border(
                                     width = 2.dp,
                                     color = ElementColors.MessageSearchActive.border,
                                     shape = MaterialTheme.shapes.medium,
                                 )
-                            } else {
-                                Modifier
+
+                                isPinnedJumpHighlight -> Modifier.border(
+                                    width = 2.dp,
+                                    color = ElementColors.MessagePinnedJumpActive.border,
+                                    shape = MaterialTheme.shapes.medium,
+                                )
+
+                                else -> Modifier
                             },
                         )
                         .border(

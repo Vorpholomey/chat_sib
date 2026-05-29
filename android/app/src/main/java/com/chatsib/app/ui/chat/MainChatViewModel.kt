@@ -84,6 +84,7 @@ data class MainChatUiState(
     val pinnedGlobalMessages: List<ChatLine> = emptyList(),
     val pinnedPreviewIndex: Int = 0,
     val scrollToMessageId: Long? = null,
+    val pinnedJumpHighlightMessageId: Long? = null,
     val scrollToBottomNonce: Int = 0,
     val replyTo: ChatLine? = null,
     val editingLine: ChatLine? = null,
@@ -185,6 +186,7 @@ class MainChatViewModel @Inject constructor(
     private val _hasMoreOlder = MutableStateFlow(false)
     private val _loadingOlder = MutableStateFlow(false)
     private val _scrollToMessageId = MutableStateFlow<Long?>(null)
+    private val _pinnedJumpHighlightMessageId = MutableStateFlow<Long?>(null)
     private val _scrollToBottomNonce = MutableStateFlow(0)
     private val _pinnedPreviewIndex = MutableStateFlow(0)
     private val _replyTo = MutableStateFlow<ChatLine?>(null)
@@ -202,6 +204,7 @@ class MainChatViewModel @Inject constructor(
 
     private var usersPollJob: Job? = null
     private var readScrollPatchJob: Job? = null
+    private var pinnedJumpHighlightClearJob: Job? = null
     private var lastObservedMessageId: Long? = null
 
     private val threadCore = combine(
@@ -254,10 +257,16 @@ class MainChatViewModel @Inject constructor(
 
     private val paginationScrollState = combine(
         _scrollToMessageId,
+        _pinnedJumpHighlightMessageId,
         _scrollToBottomNonce,
         _pinnedPreviewIndex,
-    ) { scrollToMessageId, scrollToBottomNonce, pinnedPreviewIndex ->
-        Triple(scrollToMessageId, scrollToBottomNonce, pinnedPreviewIndex)
+    ) { scrollToMessageId, pinnedJumpHighlightMessageId, scrollToBottomNonce, pinnedPreviewIndex ->
+        PaginationScrollBundle(
+            scrollToMessageId = scrollToMessageId,
+            pinnedJumpHighlightMessageId = pinnedJumpHighlightMessageId,
+            scrollToBottomNonce = scrollToBottomNonce,
+            pinnedPreviewIndex = pinnedPreviewIndex,
+        )
     }
 
     private val paginationCore = combine(
@@ -270,9 +279,10 @@ class MainChatViewModel @Inject constructor(
             hasMoreOlder = hasMoreOlder,
             loadingOlder = loadingOlder,
             readState = readState,
-            scrollToMessageId = scroll.first,
-            scrollToBottomNonce = scroll.second,
-            pinnedPreviewIndex = scroll.third,
+            scrollToMessageId = scroll.scrollToMessageId,
+            pinnedJumpHighlightMessageId = scroll.pinnedJumpHighlightMessageId,
+            scrollToBottomNonce = scroll.scrollToBottomNonce,
+            pinnedPreviewIndex = scroll.pinnedPreviewIndex,
         )
     }
 
@@ -285,6 +295,7 @@ class MainChatViewModel @Inject constructor(
             core.loadingOlder,
             core.readState,
             core.scrollToMessageId,
+            core.pinnedJumpHighlightMessageId,
             core.scrollToBottomNonce,
             core.pinnedPreviewIndex,
             overlay.replyTo,
@@ -381,6 +392,7 @@ class MainChatViewModel @Inject constructor(
                 (thread.pins.size - 1).coerceAtLeast(0),
             ),
             scrollToMessageId = pagination.scrollToMessageId,
+            pinnedJumpHighlightMessageId = pagination.pinnedJumpHighlightMessageId,
             scrollToBottomNonce = pagination.scrollToBottomNonce,
             replyTo = pagination.replyTo,
             editingLine = pagination.editingLine,
@@ -446,6 +458,7 @@ class MainChatViewModel @Inject constructor(
             .onEach { (scope, userId) ->
                 _hasMoreOlder.value = false
                 _scrollToMessageId.value = null
+                clearPinnedJumpHighlight()
                 _pinnedPreviewIndex.value = 0
                 clearReply()
                 cancelEdit()
@@ -1029,7 +1042,25 @@ class MainChatViewModel @Inject constructor(
                 }
             }
             _scrollToMessageId.value = messageId
+            startPinnedJumpHighlight(messageId)
         }
+    }
+
+    private fun startPinnedJumpHighlight(messageId: Long) {
+        pinnedJumpHighlightClearJob?.cancel()
+        _pinnedJumpHighlightMessageId.value = messageId
+        pinnedJumpHighlightClearJob = viewModelScope.launch {
+            delay(2_000)
+            if (_pinnedJumpHighlightMessageId.value == messageId) {
+                _pinnedJumpHighlightMessageId.value = null
+            }
+        }
+    }
+
+    private fun clearPinnedJumpHighlight() {
+        pinnedJumpHighlightClearJob?.cancel()
+        pinnedJumpHighlightClearJob = null
+        _pinnedJumpHighlightMessageId.value = null
     }
 
     fun unpinActiveMessage() {
@@ -1302,6 +1333,14 @@ class MainChatViewModel @Inject constructor(
         val loadingOlder: Boolean,
         val readState: ReadStateSnapshot,
         val scrollToMessageId: Long?,
+        val pinnedJumpHighlightMessageId: Long?,
+        val scrollToBottomNonce: Int,
+        val pinnedPreviewIndex: Int,
+    )
+
+    private data class PaginationScrollBundle(
+        val scrollToMessageId: Long?,
+        val pinnedJumpHighlightMessageId: Long?,
         val scrollToBottomNonce: Int,
         val pinnedPreviewIndex: Int,
     )
@@ -1318,6 +1357,7 @@ class MainChatViewModel @Inject constructor(
         val loadingOlder: Boolean,
         val readState: ReadStateSnapshot,
         val scrollToMessageId: Long?,
+        val pinnedJumpHighlightMessageId: Long?,
         val scrollToBottomNonce: Int,
         val pinnedPreviewIndex: Int,
         val replyTo: ChatLine?,

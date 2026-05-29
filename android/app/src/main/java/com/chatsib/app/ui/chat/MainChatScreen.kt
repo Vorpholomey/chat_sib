@@ -337,6 +337,7 @@ fun MainChatScreen(
                     menuFlagsFor = menuFlagsFor,
                     searchActiveMessageId = uiState.searchActiveMessageId,
                     searchHighlightQuery = uiState.searchHighlightQuery,
+                    pinnedJumpHighlightMessageId = uiState.pinnedJumpHighlightMessageId,
                     isRecordingVoice = uiState.isRecordingVoice,
                     composerHint = uiState.composerHint,
                     onStartVoiceRecording = startVoiceWithPermission,
