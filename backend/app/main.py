@@ -32,6 +32,7 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
 
 app = FastAPI(
     title=settings.app_name,
+    version=settings.app_version,
     debug=settings.debug,
 )
 
@@ -60,4 +61,4 @@ app.include_router(websocket.router)
 
 @app.get("/health")
 def health():
-    return {"status": "ok"}
+    return {"status": "ok", "version": settings.app_version}

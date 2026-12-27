@@ -1,4 +1,10 @@
 FROM node:22-alpine AS build
+ARG APP_VERSION=1.0.0
+ENV VITE_APP_VERSION=${APP_VERSION}
+
+LABEL org.opencontainers.image.title="chat_sib-frontend" \
+      org.opencontainers.image.version="${APP_VERSION}"
+
 WORKDIR /app
 
 COPY package.json package-lock.json .npmrc ./

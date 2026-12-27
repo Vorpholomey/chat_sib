@@ -1,6 +1,12 @@
 FROM python:3.12-slim-bookworm
 
+ARG APP_VERSION=1.0.0
+LABEL org.opencontainers.image.title="chat_sib-backend" \
+      org.opencontainers.image.version="${APP_VERSION}"
+
 WORKDIR /app
+
+ENV APP_VERSION=${APP_VERSION}
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \

@@ -23,6 +23,7 @@ class Settings(BaseSettings):
 
     # App
     app_name: str = "Chat API"
+    app_version: str = "1.1.0"
     debug: bool = False
 
     # Database (PostgreSQL)

@@ -5,6 +5,12 @@
 export const API_BASE = import.meta.env.DEV ? "" : import.meta.env.VITE_API_URL || "";
 
 /**
+ * App version — injected via VITE_APP_VERSION env (set in CI/Docker from package.json or git tag).
+ * Falls back to the literal below if the env var is not set. Keep in sync with package.json version.
+ */
+export const APP_VERSION: string = import.meta.env.VITE_APP_VERSION || "1.0.0";
+
+/**
  * Resolves upload/media paths for <img src>. Rejects protocol-relative URLs,
  * non-http(s) absolute URLs, and strings that look like `javascript:` / `data:` schemes.
  */
