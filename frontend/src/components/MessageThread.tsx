@@ -11,11 +11,11 @@ import {
 import { createPortal } from "react-dom";
 import { Ban, ChevronDown, Loader2, Pencil, Pin, Reply, Trash2 } from "lucide-react";
 import { positionMenuNearPointInBounds } from "../lib/floatingMenuPosition";
-import { lineKey } from "../store/chatStore";
+import { groupMessagesByDate } from "../lib/dateGrouping";
 import type { ChatLine, ChatMode } from "../types/chat";
 import type { ReactionKind } from "../types/reactions";
 import type { UserRole } from "../types/user";
-import { MessageLineRow } from "./MessageLineRow";
+import { MessageDateGroup } from "./MessageDateGroup";
 
 type ReadControl = { loaded: boolean; anchorMessageId: string | number | null };
 
@@ -145,6 +145,12 @@ export function MessageThread({
   const prevAtBottomRef = useRef(true);
   const initialReadScrollAppliedRef = useRef(false);
 
+  // --- Date header tracking ---
+  const [activeDateLabel, setActiveDateLabel] = useState<string | null>(null);
+  const [showDateHeader, setShowDateHeader] = useState(false);
+  const sentinelRefsMap = useRef<Map<number, HTMLElement>>(new Map());
+  const userScrolledRef = useRef(false);
+
   const updateScrollPinnedState = useCallback(() => {
     const el = threadRef.current;
     if (!el) return;
@@ -164,6 +170,53 @@ export function MessageThread({
       lines.length > 0 && (!atBottom || jumpToLatestUnreadCount > 0);
     setShowScrollToBottom(showBtn);
   }, [lines.length, jumpToLatestUnreadCount, onThreadLeftBottom, readControl]);
+
+  // --- Date header: track scroll to determine active date group ---
+  const handleThreadScrollForDateHeader = useCallback(() => {
+    const el = threadRef.current;
+    if (!el) return;
+
+    const scrollTop = el.scrollTop;
+    const scrollHeight = el.scrollHeight;
+    const clientHeight = el.clientHeight;
+    const distanceFromBottom = scrollHeight - scrollTop - clientHeight;
+
+    // If at bottom, hide date header (user is not scrolling through history)
+    if (distanceFromBottom <= 80) {
+      setShowDateHeader(false);
+      userScrolledRef.current = false;
+      return;
+    }
+
+    // Show date header when user scrolls up
+    userScrolledRef.current = true;
+
+    // Find which date sentinel is closest to the top of the viewport
+    const sentinels = Array.from(sentinelRefsMap.current.entries())
+      .map(([idx, el]) => ({ idx, el, rect: el.getBoundingClientRect() }))
+      .sort((a, b) => a.rect.top - b.rect.top);
+
+    if (sentinels.length === 0) return;
+
+    // Find the last sentinel that's above or at the top of the visible area
+    let activeLabel: string | null = null;
+    for (const s of sentinels) {
+      const containerRect = el.getBoundingClientRect();
+      const relativeTop = s.rect.top - containerRect.top;
+      // If sentinel is above the container top (scrolled past), it's the active one
+      if (relativeTop <= 10) {
+        activeLabel = s.el.dataset.dateLabel ?? null;
+      }
+    }
+
+    // If no sentinel is above, use the first visible one
+    if (activeLabel === null && sentinels.length > 0) {
+      activeLabel = sentinels[0].el.dataset.dateLabel ?? null;
+    }
+
+    setActiveDateLabel(activeLabel);
+    setShowDateHeader(activeLabel !== null);
+  }, []);
 
   const pinnedSet = useMemo(() => {
     if (!pinnedMessageIds?.length) return new Set<string>();
@@ -313,6 +366,7 @@ export function MessageThread({
 
   const handleThreadScroll = useCallback(() => {
     updateScrollPinnedState();
+    handleThreadScrollForDateHeader();
     const el = threadRef.current;
     if (!el || !onLoadOlder || !hasMoreOlder || loadingOlder) return;
     if (el.scrollTop > SCROLL_LOAD_OLDER_PX) return;
@@ -477,61 +531,100 @@ export function MessageThread({
         onScroll={handleThreadScroll}
         className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overflow-x-hidden rounded-lg border border-slate-800 bg-slate-900/50 px-3 py-2"
       >
+        {/* Global sticky date header - shows only when user scrolls up through history */}
+        {showDateHeader && activeDateLabel && (
+          <div className="sticky top-0 z-[10] mb-2 bg-slate-900/95 py-1 backdrop-blur-sm">
+            <div className="flex items-center gap-2">
+              <span className="h-px flex-1 bg-slate-700/50" />
+              <span className="sticky-date-text text-xs font-medium text-slate-400" dir="auto">
+                {activeDateLabel}
+              </span>
+              <span className="h-px flex-1 bg-slate-700/50" />
+            </div>
+          </div>
+        )}
         {lines.length === 0 ? (
           <p className="m-auto text-center text-sm text-slate-500">{emptyHint}</p>
         ) : (
           <ul className="pr-1">
-            {lines.flatMap((line, index) => {
-              const nodes: ReactNode[] = [];
-              if (
-                unreadDividerBeforeIndex != null &&
-                index === unreadDividerBeforeIndex
-              ) {
+            {(() => {
+              const groups = groupMessagesByDate(lines);
+              // Map flat line index -> group index for divider placement
+              const dividerGroupIdx: number | null = (() => {
+                if (unreadDividerBeforeIndex == null) return null;
+                let flatIdx = 0;
+                for (let g = 0; g < groups.length; g++) {
+                  const grp = groups[g]!;
+                  for (let m = 0; m < grp.messages.length; m++) {
+                    if (flatIdx === unreadDividerBeforeIndex) return g;
+                    flatIdx++;
+                  }
+                }
+                return null;
+              })();
+
+              return groups.map((group, groupIdx) => {
+                const nodes: ReactNode[] = [];
+
+                // Render "New messages" divider before the group that contains the divider index
+                if (dividerGroupIdx === groupIdx) {
+                  nodes.push(
+                    <li
+                      key={`new-msgs-divider-${String(group.messages[0]!.id)}`}
+                      className="sticky top-0 z-[5] mb-3 list-none bg-slate-900/95 py-1 backdrop-blur-sm"
+                      aria-hidden
+                    >
+                      <div className="flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-sky-400/90">
+                        <span className="h-px flex-1 bg-sky-500/40" />
+                        New messages
+                        <span className="h-px flex-1 bg-sky-500/40" />
+                      </div>
+                    </li>
+                  );
+                }
+
                 nodes.push(
-                  <li
-                    key={`new-msgs-divider-${String(line.id)}`}
-                    className="sticky top-0 z-[5] mb-3 list-none bg-slate-900/95 py-1 backdrop-blur-sm"
-                    aria-hidden
-                  >
-                    <div className="flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-sky-400/90">
-                      <span className="h-px flex-1 bg-sky-500/40" />
-                      New messages
-                      <span className="h-px flex-1 bg-sky-500/40" />
-                    </div>
-                  </li>
+                  <MessageDateGroup
+                    key={`date-group-${group.dateLabel}`}
+                    dateLabel={group.dateLabel}
+                    messages={group.messages}
+                    sentinelRef={(el) => {
+                      if (el) {
+                        sentinelRefsMap.current.set(groupIdx, el);
+                      } else {
+                        sentinelRefsMap.current.delete(groupIdx);
+                      }
+                    }}
+                    lineRowProps={{
+                      currentUserId,
+                      globalRoomBanned,
+                      isModerator,
+                      isAdmin,
+                      canMod,
+                      isGlobal,
+                      pinnedSet,
+                      highlightMessageId,
+                      searchActiveMessageId,
+                      searchHighlightQuery,
+                      threadRef,
+                      readTrackEnabled,
+                      onReadVisibleMessage,
+                      onContextMenu: openContextMenu,
+                      onReply,
+                      onEditOwn,
+                      onDeleteOwn,
+                      onPin,
+                      onBanFromMessage,
+                      onReactionToggle,
+                      onOpenPrivateChat,
+                      onJumpToMessage,
+                      onOpenMedia,
+                    }}
+                  />
                 );
-              }
-              nodes.push(
-                <MessageLineRow
-                  key={lineKey(line)}
-                  line={line}
-                  currentUserId={currentUserId}
-                  globalRoomBanned={globalRoomBanned}
-                  isModerator={isModerator}
-                  isAdmin={isAdmin}
-                  canMod={canMod}
-                  isGlobal={isGlobal}
-                  pinnedSet={pinnedSet}
-                  highlightMessageId={highlightMessageId}
-                  searchActiveMessageId={searchActiveMessageId}
-                  searchHighlightQuery={searchHighlightQuery}
-                  threadRef={threadRef}
-                  readTrackEnabled={readTrackEnabled}
-                  onReadVisibleMessage={onReadVisibleMessage}
-                  onContextMenu={openContextMenu}
-                  onReply={onReply}
-                  onEditOwn={onEditOwn}
-                  onDeleteOwn={onDeleteOwn}
-                  onPin={onPin}
-                  onBanFromMessage={onBanFromMessage}
-                  onReactionToggle={onReactionToggle}
-                  onOpenPrivateChat={onOpenPrivateChat}
-                  onJumpToMessage={onJumpToMessage}
-                  onOpenMedia={onOpenMedia}
-                />
-              );
-              return nodes;
-            })}
+                return nodes;
+              });
+            })()}
           </ul>
         )}
         <div ref={bottomRef} />
