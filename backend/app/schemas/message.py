@@ -11,6 +11,18 @@ ReactionMap = dict[str, list[int]]
 from app.models.global_message import MessageType
 
 
+class ReactionWithUsername(BaseModel):
+    """Single reaction with user details."""
+    emoji: str
+    user_id: int
+    username: str
+
+
+class MessageReactionsResponse(BaseModel):
+    """Response for GET /messages/{message_id}/reactions endpoint."""
+    reactions: list[ReactionWithUsername]
+
+
 class GlobalMessageCreate(BaseModel):
     text: str = Field(..., min_length=1, max_length=65535)
     content_type: MessageType = MessageType.text

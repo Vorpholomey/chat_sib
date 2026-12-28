@@ -5,6 +5,7 @@ import { ACCOUNT_PERMANENTLY_BANNED, PASSWORD_CHANGE_REQUIRED } from "./authErro
 import { API_BASE } from "./config";
 import { useAuthStore } from "../store/authStore";
 import type { ContentType } from "../types/chat";
+import type { MessageReactionsDetailResponse } from "../types/reactions";
 import type { UserRole } from "../types/user";
 
 /** Matches backend `CHAT_PAGE_SIZE`: initial WS batch and scroll-up pagination. */
@@ -111,6 +112,18 @@ export async function deleteMessage(messageId: number | string, scope: "global" 
     toast.error(errMessage(e));
     throw e;
   }
+}
+
+/** Reactions for one message with usernames (global or private scope). */
+export async function getReactions(
+  messageId: number | string,
+  scope: "global" | "private"
+): Promise<MessageReactionsDetailResponse> {
+  const { data } = await api.get<MessageReactionsDetailResponse>(
+    `/api/messages/${messageId}/reactions`,
+    { params: { scope } }
+  );
+  return { reactions: data.reactions ?? [] };
 }
 
 export async function pinGlobalMessage(messageId: number | string) {
