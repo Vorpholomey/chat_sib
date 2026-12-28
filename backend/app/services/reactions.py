@@ -7,6 +7,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.message_reaction import GlobalMessageReaction, PrivateMessageReaction
 from app.models.private_message import PrivateMessage
+from app.models.user import User
+from app.schemas.message import ReactionWithUsername
 
 REACTION_KINDS = frozenset({"thumbs_up", "thumbs_down", "heart", "fire", "joy"})
 REACTION_KINDS_ORDER = ("thumbs_up", "thumbs_down", "heart", "fire", "joy")
@@ -138,3 +140,39 @@ async def toggle_private_reaction(
     await db.flush()
     rd = await reactions_dict_private(db, message_id)
     return rd, msg.sender_id, msg.recipient_id
+
+
+async def reactions_with_usernames_global(db: AsyncSession, message_id: int) -> list[ReactionWithUsername]:
+    """Get all reactions for a global message with usernames."""
+    result = await db.execute(
+        select(
+            GlobalMessageReaction.reaction_kind,
+            GlobalMessageReaction.user_id,
+            User.username,
+        )
+        .join(User, GlobalMessageReaction.user_id == User.id)
+        .where(GlobalMessageReaction.message_id == message_id)
+        .order_by(User.username)
+    )
+    return [
+        ReactionWithUsername(emoji=kind, user_id=uid, username=username)
+        for kind, uid, username in result.all()
+    ]
+
+
+async def reactions_with_usernames_private(db: AsyncSession, message_id: int) -> list[ReactionWithUsername]:
+    """Get all reactions for a private message with usernames."""
+    result = await db.execute(
+        select(
+            PrivateMessageReaction.reaction_kind,
+            PrivateMessageReaction.user_id,
+            User.username,
+        )
+        .join(User, PrivateMessageReaction.user_id == User.id)
+        .where(PrivateMessageReaction.message_id == message_id)
+        .order_by(User.username)
+    )
+    return [
+        ReactionWithUsername(emoji=kind, user_id=uid, username=username)
+        for kind, uid, username in result.all()
+    ]

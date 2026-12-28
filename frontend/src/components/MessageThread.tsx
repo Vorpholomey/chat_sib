@@ -9,11 +9,17 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import { Ban, ChevronDown, Loader2, Pencil, Pin, Reply, Trash2 } from "lucide-react";
-import { positionMenuNearPointInBounds } from "../lib/floatingMenuPosition";
+import { Ban, ChevronDown, Loader2, Pencil, Pin, Reply, SmilePlus, Trash2 } from "lucide-react";
+import { getReactions } from "../lib/api";
+import {
+  FLOATING_MENU_GAP,
+  positionMenuNearPointInBounds,
+  positionPanelBesideAnchorInBounds,
+} from "../lib/floatingMenuPosition";
 import { groupMessagesByDate } from "../lib/dateGrouping";
 import type { ChatLine, ChatMode } from "../types/chat";
-import type { ReactionKind } from "../types/reactions";
+import type { MessageReactionDetail, ReactionKind } from "../types/reactions";
+import { hasAnyReactions } from "../types/reactions";
 import type { UserRole } from "../types/user";
 import { MessageDateGroup } from "./MessageDateGroup";
 
@@ -77,8 +83,36 @@ type Props = {
 /** Matches prior `min-w-[10rem]` so positioning clamps correctly. */
 const MESSAGE_MENU_MIN_W = 160;
 const ESTIMATED_MENU_H = 180;
+const REACTIONS_SUBMENU_MIN_W = 224;
 /** When within this many px of the top, fetch older messages. */
 const SCROLL_LOAD_OLDER_PX = 120;
+
+const REACTION_META: Record<ReactionKind, { emoji: string; label: string }> = {
+  thumbs_up: { emoji: "\u{1F44D}", label: "Thumbs up" },
+  thumbs_down: { emoji: "\u{1F44E}", label: "Thumbs down" },
+  heart: { emoji: "\u{2764}\u{FE0F}", label: "Red heart" },
+  fire: { emoji: "\u{1F525}", label: "Fire" },
+  joy: { emoji: "\u{1F602}", label: "Laughing to tears" },
+};
+
+const REACTION_ORDER = Object.keys(REACTION_META) as ReactionKind[];
+
+function groupReactionsByKind(
+  reactions: MessageReactionDetail[]
+): Array<{ kind: ReactionKind; usernames: string[] }> {
+  const grouped = new Map<ReactionKind, string[]>();
+  for (const reaction of reactions) {
+    const kind = reaction.emoji as ReactionKind;
+    if (!REACTION_META[kind]) continue;
+    const usernames = grouped.get(kind) ?? [];
+    usernames.push(reaction.username);
+    grouped.set(kind, usernames);
+  }
+  return REACTION_ORDER.filter((kind) => grouped.has(kind)).map((kind) => ({
+    kind,
+    usernames: grouped.get(kind) ?? [],
+  }));
+}
 
 function roleRank(r: UserRole | undefined): number {
   if (r === "admin") return 3;
@@ -136,6 +170,14 @@ export function MessageThread({
   const [menuId, setMenuId] = useState<string | number | null>(null);
   const [menuFixed, setMenuFixed] = useState<{ top: number; left: number } | null>(null);
   const menuRef = useRef<HTMLUListElement | null>(null);
+  const [reactionsMenuOpen, setReactionsMenuOpen] = useState(false);
+  const [reactions, setReactions] = useState<MessageReactionDetail[]>([]);
+  const [reactionsLoading, setReactionsLoading] = useState(false);
+  const [reactionsError, setReactionsError] = useState<string | null>(null);
+  const [reactionsFixed, setReactionsFixed] = useState<{ top: number; left: number } | null>(null);
+  const reactionsMenuRef = useRef<HTMLDivElement | null>(null);
+  /** Measures the distance from the panel top edge to the first content row. */
+  const reactionsContentTopRef = useRef<HTMLDivElement | null>(null);
   const [showScrollToBottom, setShowScrollToBottom] = useState(false);
   const lastHandledBottomNonceRef = useRef(0);
   const scrollRestoreSnapRef = useRef<{ scrollHeight: number; scrollTop: number } | null>(
@@ -225,6 +267,13 @@ export function MessageThread({
 
   const openLine = menuId != null ? lines.find((l) => l.id === menuId) : undefined;
 
+  /** True when the message whose context menu is open belongs to the current user. */
+  const isMenuLineOwn =
+    openLine?.isOwn === true ||
+    (currentUserId != null &&
+      openLine?.senderId != null &&
+      openLine.senderId === currentUserId);
+
   useLayoutEffect(() => {
     if (menuId === null || !menuFixed) return;
     const menu = menuRef.current;
@@ -242,8 +291,47 @@ export function MessageThread({
       if (!prev || (prev.left === left && prev.top === top)) return prev;
       return { left, top };
     });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [menuId, openLine?.id]);
+
+  useLayoutEffect(() => {
+    if (!reactionsMenuOpen || !menuFixed) return;
+    const panel = reactionsMenuRef.current;
+    const bounds = threadRef.current?.getBoundingClientRect();
+    const menu = menuRef.current;
+    if (!panel || !bounds || !menu) return;
+
+    const menuRect = menu.getBoundingClientRect();
+    // Vertical anchor: the «Реакции» item itself, so the FIRST content row of the panel
+    // (the reactions list) sits at the same height as the menu item. contentTopOffset
+    // accounts for the panel padding above the first content row.
+    const triggerEl = menu.querySelector<HTMLElement>(
+      "[data-message-actions-reactions-trigger]"
+    );
+    const triggerRect = triggerEl?.getBoundingClientRect();
+    const contentEl = reactionsContentTopRef.current;
+    const contentTopOffset =
+      contentEl && panel.getBoundingClientRect().height > 0
+        ? Math.max(0, contentEl.getBoundingClientRect().top - panel.getBoundingClientRect().top)
+        : 0;
+    // Own messages (rendered near the right edge of the chat): open the panel to the
+    // LEFT of the context menu so it never covers the menu. The helper also flips to
+    // the opposite side when the panel does not fit, so overlap is avoided either way.
+    const preferredSide = isMenuLineOwn ? "left" : "right";
+    const { left, top } = positionPanelBesideAnchorInBounds(
+      menuRect,
+      panel.offsetWidth,
+      panel.offsetHeight,
+      bounds,
+      preferredSide,
+      FLOATING_MENU_GAP,
+      triggerRect ?? menuRect,
+      contentTopOffset
+    );
+    setReactionsFixed((prev) => {
+      if (prev && prev.left === left && prev.top === top) return prev;
+      return { left, top };
+    });
+  }, [reactionsMenuOpen, menuFixed, reactions, reactionsLoading, reactionsError, isMenuLineOwn]);
 
   useLayoutEffect(() => {
     if (!readControl) return;
@@ -424,12 +512,16 @@ export function MessageThread({
       if (el && !el.closest("[data-message-actions-menu]")) {
         setMenuId(null);
         setMenuFixed(null);
+        setReactionsMenuOpen(false);
+        setReactionsFixed(null);
         menuAnchorRef.current = null;
       }
     };
     const closeOnScroll = () => {
       setMenuId(null);
       setMenuFixed(null);
+      setReactionsMenuOpen(false);
+      setReactionsFixed(null);
       menuAnchorRef.current = null;
     };
     document.addEventListener("mousedown", onDocDown);
@@ -454,6 +546,8 @@ export function MessageThread({
       if (menuId === line.id) {
         setMenuId(null);
         setMenuFixed(null);
+        setReactionsMenuOpen(false);
+        setReactionsFixed(null);
         menuAnchorRef.current = null;
         return;
       }
@@ -466,6 +560,8 @@ export function MessageThread({
         bounds
       );
       setMenuFixed({ left, top });
+      setReactionsMenuOpen(false);
+      setReactionsFixed(null);
       setMenuId(line.id);
     },
     [menuId]
@@ -474,7 +570,30 @@ export function MessageThread({
   const closeMenu = useCallback(() => {
     setMenuId(null);
     setMenuFixed(null);
+    setReactionsMenuOpen(false);
+    setReactionsFixed(null);
     menuAnchorRef.current = null;
+  }, []);
+
+  const openReactionsSubmenu = useCallback(async () => {
+    if (!openLine) return;
+    setReactionsMenuOpen(true);
+    setReactions([]);
+    setReactionsError(null);
+    setReactionsLoading(true);
+    try {
+      const data = await getReactions(openLine.id, mode);
+      setReactions(data.reactions);
+    } catch {
+      setReactionsError("Не удалось загрузить реакции");
+    } finally {
+      setReactionsLoading(false);
+    }
+  }, [mode, openLine]);
+
+  const closeReactionsSubmenu = useCallback(() => {
+    setReactionsMenuOpen(false);
+    setReactionsFixed(null);
   }, []);
 
   /** Menu flags for the line whose menu is open (portal). */
@@ -512,6 +631,7 @@ export function MessageThread({
           onEditOwn;
         const allowOwnDelete =
           own && (!isGlobal || !globalRoomBanned) && onDeleteOwn;
+        const hasReactions = line.reactions ? hasAnyReactions(line.reactions) : false;
         return {
           own,
           showModDelete,
@@ -520,6 +640,7 @@ export function MessageThread({
           banLocked,
           allowOwnEdit,
           allowOwnDelete,
+          hasReactions,
         };
       })()
     : null;
@@ -746,6 +867,28 @@ export function MessageThread({
                 </button>
               </li>
             )}
+            {menuFlags.hasReactions && (
+              <li data-message-actions-menu>
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-message-actions-reactions-trigger
+                  aria-haspopup="dialog"
+                  aria-expanded={reactionsMenuOpen}
+                  className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs text-slate-200 hover:bg-slate-800"
+                  onMouseEnter={() => void openReactionsSubmenu()}
+                  onFocus={() => void openReactionsSubmenu()}
+                  onMouseLeave={closeReactionsSubmenu}
+                  onBlur={closeReactionsSubmenu}
+                >
+                  <span className="flex items-center gap-2">
+                    <SmilePlus className="h-3.5 w-3.5" />
+                    Реакции
+                  </span>
+                  <span className="text-[10px] text-slate-500">▸</span>
+                </button>
+              </li>
+            )}
             {menuFlags.showPin && onPin && (
               <li>
                 <button
@@ -784,6 +927,67 @@ export function MessageThread({
               </li>
             )}
           </ul>,
+          document.body
+        )}
+
+      {openLine && menuFixed && reactionsMenuOpen &&
+        createPortal(
+          <div
+            ref={reactionsMenuRef}
+            role="dialog"
+            aria-label="Реакции сообщения"
+            data-message-actions-menu
+            style={
+              reactionsFixed
+                ? {
+                    position: "fixed",
+                    top: reactionsFixed.top,
+                    left: reactionsFixed.left,
+                    zIndex: 10000,
+                    minWidth: REACTIONS_SUBMENU_MIN_W,
+                  }
+                : {
+                    position: "fixed",
+                    top: 0,
+                    left: 0,
+                    visibility: "hidden",
+                    minWidth: REACTIONS_SUBMENU_MIN_W,
+                    zIndex: 10000,
+                  }
+            }
+            className="max-h-80 overflow-y-auto rounded-lg border border-slate-700 bg-slate-900 p-3 shadow-lg"
+            onMouseLeave={closeReactionsSubmenu}
+          >
+            <div ref={reactionsContentTopRef}>
+              {reactionsLoading && (
+              <div className="flex items-center gap-2 text-xs text-slate-400">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
+                Загрузка…
+              </div>
+            )}
+            {reactionsError && (
+              <div className="text-xs text-red-300">{reactionsError}</div>
+            )}
+            {!reactionsLoading && !reactionsError && (() => {
+              const grouped = groupReactionsByKind(reactions);
+              if (grouped.length === 0) {
+                return <div className="text-xs text-slate-500">Нет реакций</div>;
+              }
+              return (
+                <ul className="space-y-2 text-xs text-slate-200">
+                  {grouped.map(({ kind, usernames }) => (
+                    <li key={kind} className="flex gap-2">
+                      <span className="shrink-0 text-base leading-none" aria-hidden>
+                        {REACTION_META[kind].emoji}
+                      </span>
+                      <span className="break-words">{usernames.join(", ")}</span>
+                    </li>
+                  ))}
+                </ul>
+              );
+            })()}
+            </div>
+          </div>,
           document.body
         )}
     </div>

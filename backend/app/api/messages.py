@@ -41,7 +41,10 @@ from app.services.reactions import (
     reactions_dict_global,
     reactions_dict_private,
     reactions_map_global,
+    reactions_with_usernames_global,
+    reactions_with_usernames_private,
 )
+from app.schemas.message import MessageReactionsResponse
 
 router = APIRouter(prefix="/messages", tags=["messages"])
 
@@ -251,3 +254,23 @@ async def unpin_message(
     await db.commit()
     await broadcast_pin_changed(db)
     return {"ok": True, "unpinned_message_id": message_id}
+
+
+@router.get("/{message_id}/reactions", response_model=MessageReactionsResponse)
+async def get_message_reactions(
+    message_id: int,
+    scope: Annotated[Literal["global", "private"], Query(description="Message scope: global or private")],
+    current_user: User = Depends(require_full_chat_access),
+    db: AsyncSession = Depends(get_db),
+):
+    """Get all reactions for a message with usernames.
+    
+    Works for both global and private messages.
+    Returns array of reactions with emoji (reaction_kind), user_id, and username.
+    """
+    if scope == "global":
+        reactions = await reactions_with_usernames_global(db, message_id)
+    else:
+        reactions = await reactions_with_usernames_private(db, message_id)
+    
+    return MessageReactionsResponse(reactions=reactions)

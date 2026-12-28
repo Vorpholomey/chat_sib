@@ -14,6 +14,17 @@ export type MessageReactionState = Record<ReactionKind, number[]>;
 
 export type MessageReactionsByMessageId = Record<string, MessageReactionState>;
 
+/** Single reaction returned by GET /api/messages/{message_id}/reactions. */
+export type MessageReactionDetail = {
+  emoji: ReactionKind;
+  user_id: number;
+  username: string;
+};
+
+export type MessageReactionsDetailResponse = {
+  reactions: MessageReactionDetail[];
+};
+
 export function emptyMessageReactions(): MessageReactionState {
   return {
     thumbs_up: [],
