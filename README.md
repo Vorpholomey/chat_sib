@@ -112,3 +112,52 @@ Environment variables for the API live in **`backend/.env`** (see `backend/.env.
 - Android emulator/device setup: [`android/README.md`](android/README.md)
 - Architecture (full): [`architecture.mdc`](architecture.mdc)
 
+## Версионирование и релиз
+
+Версия приложения задана в нескольких местах и используется для тегирования Docker-образов и отображения в API.
+
+### Где задана версия
+
+- **Backend**: [`backend/app/core/config.py`](backend/app/core/config.py) — переменная `app_version: str = "1.0.0"` (читается из переменной окружения `APP_VERSION`).
+- **Frontend**: [`frontend/package.json`](frontend/package.json) — поле `version` (экспортируется в приложении через `import.meta.env.VITE_APP_VERSION` с fallback на значение из `package.json`).
+
+### Как выполнить релиз
+
+1.  **Обновить версию** в файлах:
+    -   `backend/app/core/config.py` (поправить `app_version`).
+    -   `frontend/package.json` (поправить `version`).
+2.  **Закоммитить изменения** (опционально, можно использовать только тег).
+3.  **Создать git tag** в формате `v*` (например, `v1.1.0`) и запушить его:
+    ```bash
+    git tag v1.1.0
+    git push origin v1.1.0
+    ```
+4.  **CI/CD**: GitHub Actions workflow [`.github/workflows/docker-publish.yml`](.github/workflows/docker-publish.yml) автоматически соберет Docker-образы с тегами, соответствующими версии (например, `1.1.0`, `1.1`, `latest`), и опубликует их в Docker Hub.
+
+### Как проверить версию
+
+-   **Backend**:
+    -   Endpoint `GET /health`: возвращает JSON вида `{"status": "ok", "version": "1.1.0"}`.
+    -   OpenAPI документация `/docs`: версия отображается в заголовке.
+    -   Docker образ: `docker inspect <image_name> --format '{{.Config.Labels}}'` покажет метку `org.opencontainers.image.version`.
+-   **Frontend**:
+    -   В собранном приложении версия доступна через `import.meta.env.VITE_APP_VERSION` (можно отобразить в UI или использовать для отладки).
+
+### Фиксация версии при деплое
+
+При использовании Docker Compose укажите версию в файле `compose.env`:
+
+```env
+APP_VERSION=1.1.0
+```
+
+Эта переменная используется в [`docker-compose.yml`](docker-compose.yml) для тегирования образов и передачи в `build.args`.
+
+### Переменные окружения
+
+-   **Backend**: `APP_VERSION` — задает версию приложения (используется в `/health` и OpenAPI).
+-   **Frontend**: `VITE_APP_VERSION` — задает версию приложения для фронтенда (используется для отображения или логирования; если не задана, используется версия из `package.json`).
+
+
+</diff>
+</apply_diff>
